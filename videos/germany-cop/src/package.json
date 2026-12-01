@@ -1,0 +1,10 @@
+{
+  "name": "germany-cop-video",
+  "private": true,
+  "description": "ドイツ×COP 解説動画の地図データ生成と書き出し",
+  "dependencies": {
+    "d3-geo": "3.1.1",
+    "topojson-client": "3.1.0",
+    "world-atlas": "2.0.2"
+  }
+}

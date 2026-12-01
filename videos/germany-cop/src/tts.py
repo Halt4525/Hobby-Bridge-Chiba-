@@ -64,8 +64,9 @@ def main():
         for s in sc["sentences"]:
             if only and s["id"] not in only:
                 continue
-            text = tts_text("".join(s["subs"]))
-            torch.manual_seed(a.seed)
+            # "tts" があれば読み上げだけそれを使う（読点で間を入れる等。字幕の文は変えない）
+            text = tts_text(s.get("tts", "".join(s["subs"])))
+            torch.manual_seed(s.get("seed", a.seed))
             sr, audio = model.infer(
                 text=text, language=Languages.JP, style=a.style, length=a.length,
                 sdp_ratio=a.sdp, noise=a.noise, noise_w=a.noise_w, intonation_scale=a.intonation,

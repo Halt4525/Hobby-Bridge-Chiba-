@@ -1,0 +1,1076 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ドイツの気候とCOP</title>
+<style>
+  html, body { margin: 0; background: #FFFFFF; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script src="geo.js"></script>
+<script src="timeline.js"></script>
+<script>
+/* =========================================================
+   ドイツの環境・気候とCOPでの立場（16:9・8シーン）
+   drawFrame(t) で t 秒の1コマを描く。
+   画面の数字は依頼文の値だけ（変更・丸め・追加なし）。
+   時刻はすべて timeline.js（ナレーション音声の長さから計算）に合わせる。
+   ========================================================= */
+const W = 1920, H = 1080;
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const FONT = '"Noto Sans CJK JP", "Noto Sans JP", sans-serif';
+
+const C = {
+  bg: '#FFFFFF', tint: '#F4FAFE', pale: '#E7F4FC', pale2: '#D3EBF8', line: '#BCDDF1',
+  blue: '#4AA8DE', blueD: '#2A7DB8', navy: '#1D3B5C', sub: '#56708C', mute: '#8FA3B6',
+  black: '#1F1F1F', red: '#DD0000', redL: '#F7C9C9', gold: '#FFCC00', goldD: '#D9A900', goldL: '#FFF1B8',
+  land: '#E3ECF3', sea: '#F3F9FD', green: '#4DB38A', greenL: '#D8F0E4',
+  gray: '#AEBBC7', grayD: '#6F7F8E', sand: '#E9DDBF',
+};
+
+/* ---------- 小道具 ---------- */
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const ease = k => k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+const eout = k => 1 - Math.pow(1 - k, 3);
+const P = (t, a, b) => clamp((t - a) / (b - a));
+const ap = (t, t0, d = 0.6) => eout(P(t, t0, t0 + d));          // 出てくる
+const gone = (t, t1, d = 0.4) => 1 - P(t, t1 - d, t1);            // t1 までに消える
+const frac = x => x - Math.floor(x);
+function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+const hash2 = (i, j) => frac(Math.sin(i * 127.1 + j * 311.7) * 43758.5453);
+
+function A(a, fn) { if (a <= 0.002) return; ctx.save(); ctx.globalAlpha *= Math.min(1, a); fn(); ctx.restore(); }
+function rr(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath(); ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function poly(pts, close = true) {
+  ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+  if (close) ctx.closePath();
+}
+function txt(s, x, y, o = {}) {
+  ctx.save();
+  ctx.globalAlpha *= (o.a ?? 1);
+  ctx.font = `${o.w || 500} ${o.s || 32}px ${FONT}`;
+  ctx.textAlign = o.al || 'left'; ctx.textBaseline = o.bl || 'middle';
+  if (o.stroke) { ctx.lineJoin = 'round'; ctx.lineWidth = o.stroke; ctx.strokeStyle = o.sc || '#FFFFFF'; ctx.strokeText(s, x, y); }
+  ctx.fillStyle = o.c || C.navy; ctx.fillText(s, x, y);
+  ctx.restore();
+}
+function tw(s, size, w = 500) { ctx.save(); ctx.font = `${w} ${size}px ${FONT}`; const m = ctx.measureText(s).width; ctx.restore(); return m; }
+function hex2rgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function rgba(h, a) { const [r, g, b] = hex2rgb(h); return `rgba(${r},${g},${b},${a})`; }
+function mix(a, b, k) { const x = hex2rgb(a), y = hex2rgb(b); return `rgb(${x.map((v, i) => Math.round(lerp(v, y[i], k))).join(',')})`; }
+
+/* 数字や単位を1行に並べる（y はベースライン） */
+function valueLine(x, y, parts, al = 'left') {
+  let total = 0;
+  parts.forEach(p => { p.wd = tw(p.t, p.s, p.w || 900); total += p.wd + (p.gap ?? 6); });
+  total -= (parts[parts.length - 1].gap ?? 6);
+  let cx = al === 'center' ? x - total / 2 : al === 'right' ? x - total : x;
+  for (const p of parts) { txt(p.t, cx, y, { s: p.s, w: p.w || 900, c: p.c || C.navy, bl: 'alphabetic' }); cx += p.wd + (p.gap ?? 6); }
+  return total;
+}
+function card(x, y, w, h, o = {}) {
+  ctx.save();
+  ctx.shadowColor = 'rgba(30,90,140,0.10)'; ctx.shadowBlur = 26; ctx.shadowOffsetY = 8;
+  rr(x, y, w, h, o.r ?? 22); ctx.fillStyle = o.fill || '#FFFFFF'; ctx.fill();
+  ctx.restore();
+  rr(x, y, w, h, o.r ?? 22); ctx.strokeStyle = o.bd || C.line; ctx.lineWidth = 2; ctx.stroke();
+  if (o.accent) { ctx.save(); rr(x, y, w, h, o.r ?? 22); ctx.clip(); ctx.fillStyle = o.accent; ctx.fillRect(x, y, 12, h); ctx.restore(); }
+}
+function badge(text, x, y, col = C.red, al = 'right', s = 30) {
+  const w = tw(text, s, 900) + 30, h = s * 1.55;
+  const x0 = al === 'right' ? x - w : al === 'center' ? x - w / 2 : x;
+  rr(x0, y - h / 2, w, h, 10); ctx.fillStyle = '#FFFFFF'; ctx.fill();
+  ctx.lineWidth = 3.5; ctx.strokeStyle = col; ctx.stroke();
+  txt(text, x0 + w / 2, y + 1, { s, w: 900, c: col, al: 'center' });
+}
+function pill(x, y, text, o = {}) {
+  const s = o.s || 30, w = o.w || 700, h = o.h || Math.round(s * 1.75);
+  const iw = o.icon ? h * 0.95 : 0, pad = o.pad ?? 24;
+  const bw = tw(text, s, w) + pad * 2 + iw;
+  const x0 = o.al === 'center' ? x - bw / 2 : o.al === 'right' ? x - bw : x;
+  rr(x0, y - h / 2, bw, h, h / 2); ctx.fillStyle = o.bg || C.pale; ctx.fill();
+  if (o.bd) { ctx.lineWidth = 2.5; ctx.strokeStyle = o.bd; ctx.stroke(); }
+  if (o.icon) o.icon(x0 + pad + iw * 0.38, y, h * 0.62);
+  txt(text, x0 + pad + iw, y + 1, { s, w, c: o.c || C.navy });
+  return bw;
+}
+/* 数字カード：label（上）、parts（大きな数字）、note（年など） */
+function numCard(o, k) {
+  if (k <= 0.001) return;
+  A(clamp(k * 1.6), () => {
+    ctx.save(); ctx.translate(0, (1 - eout(clamp(k))) * 34);
+    card(o.x, o.y, o.w, o.h, { accent: o.accent || C.blue });
+    const lx = o.x + 50;
+    if (o.icon) o.icon(o.x + o.w - (o.iconX ?? 105), o.y + (o.iconY ?? o.h / 2), o.iconS ?? 76);
+    txt(o.label, lx, o.y + (o.labelY ?? 58), { s: o.ls || 34, w: 700, c: C.sub });
+    valueLine(lx, o.y + o.h - (o.note ? (o.valueB ?? 88) : 50), o.parts);
+    if (o.note) txt(o.note, lx, o.y + o.h - 40, { s: 28, w: 700, c: C.sub });
+    if (o.approx) badge('概算', o.x + o.w - 34, o.y + 52, C.red, 'right', 32);
+    if (o.extra) o.extra();
+    ctx.restore();
+  });
+}
+/* 説明カード：アイコン＋見出し＋本文 */
+function infoCard(o, k) {
+  if (k <= 0.001) return;
+  A(clamp(k * 1.6), () => {
+    ctx.save(); ctx.translate(0, (1 - eout(clamp(k))) * 34);
+    card(o.x, o.y, o.w, o.h, { accent: o.accent || C.blue });
+    let lx = o.x + 50;
+    if (o.icon) { o.icon(o.x + 50 + (o.iconS ?? 90) / 2, o.y + o.h / 2, o.iconS ?? 90); lx += (o.iconS ?? 90) + 34; }
+    if (o.label) txt(o.label, lx, o.y + (o.labelY ?? o.h / 2 - 34), { s: o.ls || 30, w: 700, c: C.sub });
+    const lines = Array.isArray(o.main) ? o.main : [o.main];
+    const ms = o.ms || 52, lh = ms * 1.32;
+    const y0 = o.mainTop != null ? o.y + o.mainTop : o.label ? o.y + (o.mainY ?? o.h / 2 + 22) : o.y + o.h / 2 - (lines.length - 1) * lh / 2;
+    lines.forEach((l, i) => txt(l, lx, y0 + i * lh, { s: ms, w: 900, c: o.mc || C.navy }));
+    if (o.extra) o.extra();
+    ctx.restore();
+  });
+}
+function arrow(x0, y0, x1, y1, col, lw = 6, head = 22) {
+  const ang = Math.atan2(y1 - y0, x1 - x0);
+  ctx.save(); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = lw; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - Math.cos(ang) * head * 0.6, y1 - Math.sin(ang) * head * 0.6); ctx.stroke();
+  ctx.translate(x1, y1); ctx.rotate(ang);
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-head, head * 0.6); ctx.lineTo(-head, -head * 0.6); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function curveArrow(x0, y0, cx, cy, x1, y1, col, lw = 6, head = 22, k = 1) {
+  // 2次ベジェを k まで描いて矢じり
+  const pt = u => [(1 - u) * (1 - u) * x0 + 2 * (1 - u) * u * cx + u * u * x1, (1 - u) * (1 - u) * y0 + 2 * (1 - u) * u * cy + u * u * y1];
+  ctx.save(); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = lw; ctx.lineCap = 'round';
+  ctx.beginPath(); for (let i = 0; i <= 40; i++) { const p = pt(i / 40 * k); i ? ctx.lineTo(...p) : ctx.moveTo(...p); } ctx.stroke();
+  if (k > 0.95) { const a = pt(k), b = pt(k - 0.03); const ang = Math.atan2(a[1] - b[1], a[0] - b[0]);
+    ctx.translate(...a); ctx.rotate(ang); ctx.beginPath(); ctx.moveTo(head * 0.3, 0); ctx.lineTo(-head * 0.8, head * 0.6); ctx.lineTo(-head * 0.8, -head * 0.6); ctx.closePath(); ctx.fill(); }
+  ctx.restore();
+}
+
+/* ---------- 時刻 ---------- */
+const SUBS_BY = {}; TL.subs.forEach(s => (SUBS_BY[s.sid] = SUBS_BY[s.sid] || []).push(s));
+const SS = id => TL.sents[id].s, SE = id => TL.sents[id].e;
+const CH = (id, i) => SUBS_BY[id][Math.min(i, SUBS_BY[id].length - 1)].s;
+const CHf = (id, i, f) => { const a = SUBS_BY[id], c = a[Math.min(i, a.length - 1)]; const e = i + 1 < a.length ? a[i + 1].s : SE(id); return lerp(c.s, e, f); };
+const SC = n => TL.scenes[n - 1];
+
+/* ---------- アイコン（顔は描かない） ---------- */
+function stroke(lw, col = C.navy) { ctx.lineWidth = lw; ctx.strokeStyle = col; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; }
+function person(x, y, s, fill = C.pale2) {
+  ctx.fillStyle = fill; stroke(s * 0.07);
+  ctx.beginPath(); ctx.arc(x, y - s * 0.3, s * 0.17, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x - s * 0.3, y + s * 0.42); ctx.lineTo(x - s * 0.3, y + s * 0.12);
+  ctx.quadraticCurveTo(x - s * 0.3, y - s * 0.08, x, y - s * 0.08); ctx.quadraticCurveTo(x + s * 0.3, y - s * 0.08, x + s * 0.3, y + s * 0.12);
+  ctx.lineTo(x + s * 0.3, y + s * 0.42); ctx.closePath(); ctx.fill(); ctx.stroke();
+}
+function iconPeople(x, y, s) { person(x - s * 0.24, y + s * 0.04, s * 0.78, C.pale2); person(x + s * 0.22, y, s * 0.9, '#FFFFFF'); }
+function iconFactory(x, y, s) {
+  ctx.fillStyle = C.pale2; stroke(s * 0.06);
+  const b = y + s * 0.42, l = x - s * 0.5, r = x + s * 0.5;
+  poly([[l, b], [l, y - s * 0.02], [l + s * 0.25, y - s * 0.2], [l + s * 0.25, y - s * 0.02], [l + s * 0.5, y - s * 0.2], [l + s * 0.5, y - s * 0.02], [r - s * 0.2, y - s * 0.02], [r - s * 0.2, y - s * 0.5], [r, y - s * 0.5], [r, b]]);
+  ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#FFFFFF';
+  for (let i = 0; i < 3; i++) { rr(l + s * 0.1 + i * s * 0.22, y + s * 0.12, s * 0.12, s * 0.14, 2); ctx.fill(); ctx.stroke(); }
+}
+function iconCoin(x, y, s) {
+  ctx.fillStyle = C.gold; stroke(s * 0.06, C.goldD);
+  ctx.beginPath(); ctx.arc(x, y, s * 0.46, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  txt('€', x, y + s * 0.03, { s: s * 0.58, w: 900, c: '#7A5B00', al: 'center' });
+}
+function cloud(x, y, s, fill = '#FFFFFF', edge = null) {
+  ctx.beginPath();
+  ctx.arc(x - s * 0.32, y + s * 0.06, s * 0.26, Math.PI * 0.5, Math.PI * 1.5);
+  ctx.arc(x - s * 0.08, y - s * 0.14, s * 0.3, Math.PI, Math.PI * 1.9);
+  ctx.arc(x + s * 0.26, y - s * 0.02, s * 0.24, Math.PI * 1.25, Math.PI * 0.5);
+  ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+  if (edge) { stroke(s * 0.04, edge); ctx.stroke(); }
+}
+function rain(x, y, w, h, t, col = C.blue, dens = 14, speed = 1.0) {
+  ctx.save(); stroke(3, rgba(col, 0.8));
+  const r = rng(5);
+  for (let i = 0; i < dens; i++) {
+    const rx = x + r() * w, ph = r();
+    const k = frac(t * 1.6 * speed + ph);
+    const ry = y + k * h;
+    ctx.globalAlpha = Math.sin(k * Math.PI);
+    ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - 5, ry + 22); ctx.stroke();
+  }
+  ctx.restore();
+}
+function iconRainCloud(x, y, s, t = 0) { cloud(x, y - s * 0.1, s, '#C9D7E3'); rain(x - s * 0.45, y + s * 0.15, s * 0.85, s * 0.45, t, C.blueD, 7); }
+function iconSun(x, y, r, t = 0) {
+  ctx.save(); stroke(r * 0.14, C.goldD);
+  for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 + t * 0.2; ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * r * 1.3, y + Math.sin(a) * r * 1.3); ctx.lineTo(x + Math.cos(a) * r * 1.65, y + Math.sin(a) * r * 1.65); ctx.stroke(); }
+  ctx.fillStyle = C.gold; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+function turbine(x, y, h, ang, o = {}) {
+  const L = h * 0.48, hx = x, hy = y - h;
+  ctx.save();
+  ctx.fillStyle = o.tower || '#FFFFFF'; ctx.strokeStyle = o.edge || '#9FB2C3'; ctx.lineWidth = Math.max(1, h * 0.012);
+  poly([[x - h * 0.03, y], [x + h * 0.03, y], [x + h * 0.012, hy], [x - h * 0.012, hy]]); ctx.fill(); ctx.stroke();
+  rr(hx - h * 0.04, hy - h * 0.025, h * 0.09, h * 0.05, h * 0.02); ctx.fill(); ctx.stroke();
+  for (let k = 0; k < 3; k++) {
+    const a = ang + k * Math.PI * 2 / 3, ca = Math.cos(a), sa = Math.sin(a);
+    const tx = hx + sa * L, ty = hy - ca * L, nx = ca, ny = sa, w0 = L * 0.065;
+    poly([[hx + nx * w0, hy + ny * w0], [tx, ty], [hx - nx * w0 * 0.4, hy - ny * w0 * 0.4]]); ctx.fill(); ctx.stroke();
+  }
+  ctx.fillStyle = o.hub || '#DCE6EE'; ctx.beginPath(); ctx.arc(hx, hy, h * 0.022, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+function iconTurbine(x, y, s, t = 0) { turbine(x, y + s * 0.45, s * 0.9, t * 2, { tower: '#FFFFFF', edge: C.navy, hub: C.pale2 }); }
+function iconAtom(x, y, s) {
+  ctx.save(); stroke(s * 0.06, C.navy);
+  for (let i = 0; i < 3; i++) { ctx.save(); ctx.translate(x, y); ctx.rotate(i * Math.PI / 3); ctx.beginPath(); ctx.ellipse(0, 0, s * 0.46, s * 0.17, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+  ctx.fillStyle = C.navy; ctx.beginPath(); ctx.arc(x, y, s * 0.08, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+function iconCoal(x, y, s) {
+  ctx.save(); ctx.fillStyle = C.pale2; stroke(s * 0.06);
+  const b = y + s * 0.42;
+  poly([[x - s * 0.5, b], [x - s * 0.5, y], [x, y], [x, b]]); ctx.fill(); ctx.stroke();
+  poly([[x + s * 0.08, b], [x + s * 0.14, y - s * 0.4], [x + s * 0.3, y - s * 0.4], [x + s * 0.38, b]]); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#9AA6B2';
+  [[0.22, -0.52, 0.09], [0.32, -0.62, 0.11], [0.46, -0.7, 0.13]].forEach(([dx, dy, r]) => { ctx.beginPath(); ctx.arc(x + dx * s, y + dy * s, r * s, 0, Math.PI * 2); ctx.fill(); });
+  ctx.restore();
+}
+function iconPlug(x, y, s) {
+  ctx.save(); ctx.fillStyle = C.pale2; stroke(s * 0.06);
+  rr(x - s * 0.24, y - s * 0.18, s * 0.48, s * 0.36, s * 0.08); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x - s * 0.1, y - s * 0.18); ctx.lineTo(x - s * 0.1, y - s * 0.4); ctx.moveTo(x + s * 0.1, y - s * 0.18); ctx.lineTo(x + s * 0.1, y - s * 0.4); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x, y + s * 0.18); ctx.bezierCurveTo(x, y + s * 0.4, x + s * 0.4, y + s * 0.3, x + s * 0.42, y + s * 0.48); ctx.stroke();
+  ctx.fillStyle = C.gold; poly([[x + s * 0.02, y - s * 0.12], [x - s * 0.08, y + s * 0.03], [x, y + s * 0.03], [x - s * 0.03, y + s * 0.13], [x + s * 0.08, y - s * 0.02], [x, y - s * 0.02]]); ctx.fill();
+  ctx.restore();
+}
+function iconHouse(x, y, s, solar = false) {
+  ctx.save(); ctx.fillStyle = '#FFFFFF'; stroke(s * 0.06);
+  poly([[x - s * 0.4, y + s * 0.42], [x - s * 0.4, y - s * 0.05], [x, y - s * 0.4], [x + s * 0.4, y - s * 0.05], [x + s * 0.4, y + s * 0.42]]); ctx.fill(); ctx.stroke();
+  if (solar) {
+    ctx.fillStyle = C.blueD; poly([[x + s * 0.03, y - s * 0.34], [x + s * 0.36, y - s * 0.06], [x + s * 0.2, y + s * 0.02], [x - s * 0.12, y - s * 0.25]]); ctx.fill();
+    stroke(s * 0.02, '#FFFFFF'); for (let i = 1; i < 3; i++) { const k = i / 3; ctx.beginPath(); ctx.moveTo(lerp(x + s * 0.03, x + s * 0.36, k), lerp(y - s * 0.34, y - s * 0.06, k)); ctx.lineTo(lerp(x - s * 0.12, x + s * 0.2, k), lerp(y - s * 0.25, y + s * 0.02, k)); ctx.stroke(); }
+  }
+  ctx.fillStyle = C.pale2; stroke(s * 0.05); rr(x - s * 0.1, y + s * 0.14, s * 0.2, s * 0.28, 3); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+function iconMachine(x, y, s) {
+  ctx.save(); ctx.fillStyle = '#FFFFFF'; stroke(s * 0.05);
+  rr(x - s * 0.34, y - s * 0.5, s * 0.5, s * 1.0, s * 0.06); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = C.navy; rr(x - s * 0.24, y - s * 0.3, s * 0.3, s * 0.08, 3); ctx.fill();
+  ctx.fillStyle = C.pale2; rr(x - s * 0.24, y - s * 0.12, s * 0.3, s * 0.22, 4); ctx.fill(); ctx.stroke();
+  // ボトルと缶
+  ctx.fillStyle = '#CDEBF7'; stroke(s * 0.04);
+  rr(x + s * 0.22, y - s * 0.14, s * 0.14, s * 0.4, s * 0.05); ctx.fill(); ctx.stroke();
+  rr(x + s * 0.255, y - s * 0.24, s * 0.07, s * 0.1, 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#D9DEE3'; rr(x + s * 0.4, y + s * 0.06, s * 0.12, s * 0.2, 3); ctx.fill(); ctx.stroke();
+  iconCoin(x - s * 0.09, y + s * 0.32, s * 0.24);
+  ctx.restore();
+}
+function iconTrain(x, y, s) {
+  ctx.save(); ctx.fillStyle = '#FFFFFF'; stroke(s * 0.05);
+  rr(x - s * 0.36, y - s * 0.46, s * 0.72, s * 0.8, s * 0.16); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = C.blue; rr(x - s * 0.26, y - s * 0.34, s * 0.52, s * 0.26, 6); ctx.fill();
+  ctx.fillStyle = C.red; ctx.fillRect(x - s * 0.36, y + s * 0.02, s * 0.72, s * 0.07);
+  ctx.fillStyle = C.gold; ctx.beginPath(); ctx.arc(x - s * 0.2, y + s * 0.2, s * 0.05, 0, 7); ctx.arc(x + s * 0.2, y + s * 0.2, s * 0.05, 0, 7); ctx.fill();
+  stroke(s * 0.05); ctx.beginPath(); ctx.moveTo(x - s * 0.2, y + s * 0.34); ctx.lineTo(x - s * 0.32, y + s * 0.5); ctx.moveTo(x + s * 0.2, y + s * 0.34); ctx.lineTo(x + s * 0.32, y + s * 0.5); ctx.stroke();
+  ctx.restore();
+}
+function iconTicket(x, y, s) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(-0.12);
+  ctx.fillStyle = C.goldL; stroke(s * 0.05, C.goldD);
+  ctx.beginPath(); ctx.moveTo(-s * 0.5, -s * 0.28); ctx.lineTo(s * 0.5, -s * 0.28); ctx.lineTo(s * 0.5, -s * 0.08); ctx.arc(s * 0.5, 0, s * 0.08, -Math.PI / 2, Math.PI / 2, true);
+  ctx.lineTo(s * 0.5, s * 0.28); ctx.lineTo(-s * 0.5, s * 0.28); ctx.lineTo(-s * 0.5, s * 0.08); ctx.arc(-s * 0.5, 0, s * 0.08, Math.PI / 2, -Math.PI / 2, true); ctx.closePath(); ctx.fill(); ctx.stroke();
+  txt('定額', 0, s * 0.01, { s: s * 0.24, w: 900, c: '#7A5B00', al: 'center' });
+  ctx.restore();
+}
+function iconCar(x, y, s) {
+  ctx.save(); ctx.fillStyle = C.pale2; stroke(s * 0.055);
+  ctx.beginPath(); ctx.moveTo(x - s * 0.5, y + s * 0.15); ctx.lineTo(x - s * 0.5, y - s * 0.02); ctx.lineTo(x - s * 0.3, y - s * 0.06);
+  ctx.lineTo(x - s * 0.16, y - s * 0.26); ctx.lineTo(x + s * 0.2, y - s * 0.26); ctx.lineTo(x + s * 0.36, y - s * 0.06); ctx.lineTo(x + s * 0.5, y - s * 0.02); ctx.lineTo(x + s * 0.5, y + s * 0.15); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#FFFFFF'; [-0.27, 0.27].forEach(d => { ctx.beginPath(); ctx.arc(x + d * s, y + s * 0.16, s * 0.11, 0, 7); ctx.fill(); ctx.stroke(); });
+  ctx.restore();
+}
+function iconRadiator(x, y, s) {
+  ctx.save(); ctx.fillStyle = '#FFFFFF'; stroke(s * 0.05);
+  for (let i = 0; i < 5; i++) { rr(x - s * 0.42 + i * s * 0.17, y - s * 0.32, s * 0.13, s * 0.64, s * 0.06); ctx.fill(); ctx.stroke(); }
+  stroke(s * 0.04, C.red); for (let i = 0; i < 3; i++) { const xx = x - s * 0.2 + i * s * 0.2; ctx.beginPath(); ctx.moveTo(xx, y - s * 0.42); ctx.bezierCurveTo(xx - s * 0.06, y - s * 0.5, xx + s * 0.06, y - s * 0.56, xx, y - s * 0.64); ctx.stroke(); }
+  ctx.restore();
+}
+function iconGlobe(x, y, s) {
+  ctx.save(); ctx.fillStyle = C.pale; stroke(s * 0.05);
+  ctx.beginPath(); ctx.arc(x, y, s * 0.44, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(x, y, s * 0.18, s * 0.44, 0, 0, 7); ctx.moveTo(x - s * 0.44, y); ctx.lineTo(x + s * 0.44, y); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x - s * 0.38, y - s * 0.22); ctx.lineTo(x + s * 0.38, y - s * 0.22); ctx.moveTo(x - s * 0.38, y + s * 0.22); ctx.lineTo(x + s * 0.38, y + s * 0.22); ctx.stroke();
+  ctx.restore();
+}
+function star(x, y, r, col) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 ? r * 0.42 : r; ctx.lineTo(x + Math.cos(a) * rad, y + Math.sin(a) * rad); }
+  ctx.closePath(); ctx.fillStyle = col; ctx.fill();
+}
+function iconEU(x, y, s) {
+  rr(x - s * 0.62, y - s * 0.42, s * 1.24, s * 0.84, s * 0.08); ctx.fillStyle = '#1F4FA8'; ctx.fill();
+  for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; star(x + Math.cos(a) * s * 0.28, y + Math.sin(a) * s * 0.28, s * 0.055, C.gold); }
+}
+function iconCheck(x, y, s, col = C.green) {
+  ctx.save(); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, s * 0.46, 0, 7); ctx.fill();
+  stroke(s * 0.12, '#FFFFFF'); ctx.beginPath(); ctx.moveTo(x - s * 0.22, y + s * 0.02); ctx.lineTo(x - s * 0.06, y + s * 0.18); ctx.lineTo(x + s * 0.24, y - s * 0.16); ctx.stroke();
+  ctx.restore();
+}
+function iconWarn(x, y, s, col = C.red) {
+  ctx.save(); ctx.fillStyle = col; stroke(s * 0.1, col);
+  poly([[x, y - s * 0.42], [x + s * 0.48, y + s * 0.38], [x - s * 0.48, y + s * 0.38]]); ctx.fill(); ctx.stroke();
+  txt('!', x, y + s * 0.08, { s: s * 0.6, w: 900, c: '#FFFFFF', al: 'center' });
+  ctx.restore();
+}
+function iconCourt(x, y, s) {
+  ctx.save(); ctx.fillStyle = '#FFFFFF'; stroke(s * 0.055);
+  poly([[x - s * 0.5, y - s * 0.18], [x, y - s * 0.46], [x + s * 0.5, y - s * 0.18]]); ctx.fill(); ctx.stroke();
+  for (let i = 0; i < 4; i++) { const xx = x - s * 0.33 + i * s * 0.22; rr(xx - s * 0.05, y - s * 0.12, s * 0.1, s * 0.42, 2); ctx.fill(); ctx.stroke(); }
+  rr(x - s * 0.52, y + s * 0.32, s * 1.04, s * 0.12, 2); ctx.fillStyle = C.pale2; ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+function iconCredit(x, y, s) {
+  ctx.save(); ctx.fillStyle = '#FFFFFF'; stroke(s * 0.05);
+  rr(x - s * 0.46, y - s * 0.34, s * 0.92, s * 0.68, s * 0.06); ctx.fill(); ctx.stroke();
+  stroke(s * 0.04, C.mute); for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(x - s * 0.34, y - s * 0.16 + i * s * 0.14); ctx.lineTo(x + s * 0.02, y - s * 0.16 + i * s * 0.14); ctx.stroke(); }
+  iconGlobe(x + s * 0.24, y + s * 0.08, s * 0.36);
+  ctx.restore();
+}
+function iconLayers(x, y, s) {
+  ctx.save(); stroke(s * 0.05);
+  const cols = ['#9FB3C5', '#7F98AE', '#5E7A93'];
+  for (let i = 2; i >= 0; i--) {
+    const yy = y + (i - 1) * s * 0.2; ctx.fillStyle = cols[i];
+    poly([[x - s * 0.46, yy], [x, yy - s * 0.2], [x + s * 0.46, yy], [x, yy + s * 0.2]]); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+function iconPin(x, y, s, col = C.red) {
+  ctx.save(); ctx.fillStyle = col;
+  ctx.beginPath(); ctx.arc(x, y - s * 0.18, s * 0.26, Math.PI, 0); ctx.lineTo(x, y + s * 0.42); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.arc(x, y - s * 0.18, s * 0.1, 0, 7); ctx.fill();
+  ctx.restore();
+}
+function iconPause(x, y, s, col = C.navy) { ctx.fillStyle = col; rr(x - s * 0.3, y - s * 0.35, s * 0.2, s * 0.7, 3); ctx.fill(); rr(x + s * 0.1, y - s * 0.35, s * 0.2, s * 0.7, 3); ctx.fill(); }
+function iconDown(x, y, s, col = C.blue) { arrow(x, y - s * 0.4, x, y + s * 0.42, col, s * 0.16, s * 0.42); }
+function iconUp(x, y, s, col = C.blue) { arrow(x, y + s * 0.4, x, y - s * 0.42, col, s * 0.16, s * 0.42); }
+function iconBars(x, y, s) {
+  ctx.save(); const hs = [0.8, 0.62, 0.42, 0.26];
+  hs.forEach((h, i) => { ctx.fillStyle = i === 3 ? C.blue : C.pale2; rr(x - s * 0.46 + i * s * 0.24, y + s * 0.42 - h * s, s * 0.18, h * s, 3); ctx.fill(); });
+  ctx.restore();
+}
+function iconFlag(x, y, w) { const h = w * 0.6; ctx.fillStyle = C.black; ctx.fillRect(x, y, w, h / 3); ctx.fillStyle = C.red; ctx.fillRect(x, y + h / 3, w, h / 3); ctx.fillStyle = C.gold; ctx.fillRect(x, y + 2 * h / 3, w, h / 3 + 0.5); }
+
+/* ---------- 地図 ---------- */
+GEO.europe.forEach(c => c.p = new Path2D(c.d));
+GEO.detail.forEach(c => c.p = new Path2D(c.d));
+GEO.world.forEach(c => c.p = new Path2D(c.d));
+function fit(box, rx, ry, rw, rh, pad = 0) {
+  const bw = box[2] - box[0], bh = box[3] - box[1];
+  const s = Math.min((rw - 2 * pad) / bw, (rh - 2 * pad) / bh);
+  return { s, tx: rx + rw / 2 - s * (box[0] + bw / 2), ty: ry + rh / 2 - s * (box[1] + bh / 2) };
+}
+const lerpBox = (a, b, k) => a.map((v, i) => lerp(v, b[i], k));
+const mp = (v, p) => [v.tx + v.s * p[0], v.ty + v.s * p[1]];
+function drawMap(list, v, colorOf, o = {}) {
+  ctx.save(); ctx.translate(v.tx, v.ty); ctx.scale(v.s, v.s); ctx.lineJoin = 'round';
+  for (const c of list) { const col = colorOf(c); if (!col) continue; ctx.fillStyle = col; ctx.fill(c.p); }
+  ctx.lineWidth = (o.lw || 1.4) / v.s; ctx.strokeStyle = o.stroke || '#FFFFFF';
+  for (const c of list) ctx.stroke(c.p);
+  if (o.outline) for (const c of list) { const ol = o.outline[c.id]; if (ol) { ctx.lineWidth = ol.w / v.s; ctx.strokeStyle = ol.c; ctx.stroke(c.p); } }
+  ctx.restore();
+}
+function mapPanel(x, y, w, h, fn) {
+  ctx.save(); rr(x, y, w, h, 24); ctx.fillStyle = C.sea; ctx.fill(); ctx.clip(); fn(); ctx.restore();
+  rr(x, y, w, h, 24); ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.stroke();
+}
+function polyline(pts) { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); }
+
+/* =========================================================
+   シーン1　つかみ：風車が並ぶ平原の空撮イメージ
+   ========================================================= */
+const S1T = [];
+(() => { const r = rng(11); for (let row = 0; row < 7; row++) { const Z = 7 + row * 6.5; for (let i = -6; i <= 6; i++) {
+  const X = i * 6.2 + (row % 2 ? 3.1 : 0) + (r() - 0.5) * 1.6; S1T.push({ X, Z: Z + (r() - 0.5) * 1.8, ph: r() * 6.28, sp: 0.8 + r() * 0.35 }); } } })();
+function sc1(t) {
+  const HZ = 420, F = 860, hC = 7.2, cam = t * 0.34;
+  const sky = ctx.createLinearGradient(0, 100, 0, HZ);
+  sky.addColorStop(0, '#BEE2F6'); sky.addColorStop(1, '#EEF8FD');
+  ctx.fillStyle = sky; ctx.fillRect(0, 100, W, HZ - 100);
+  // 雲
+  [[300, 170, 120], [820, 210, 90], [1350, 160, 140], [1700, 240, 80]].forEach(([x, y, s], i) => A(0.85, () => cloud(((x + t * (6 + i * 2)) % 2100) - 90, y, s, '#FFFFFF')));
+  ctx.fillStyle = '#E4F0DD'; ctx.fillRect(0, HZ, W, H - HZ);
+  const cell = 6, off = cam % cell, base = Math.floor(cam / cell);
+  const pal = ['#DCEED2', '#E8F2CE', '#F2EDC6', '#D5EAD8', '#E3EFDC', '#EDF2D3', '#F4E9A8'];
+  const skyc = '#EEF8FD';
+  for (let j = 24; j >= 0; j--) {
+    const z0 = 0.9 + j * cell - off, z1 = z0 + cell; const za = Math.max(z0, 0.6);
+    if (z1 <= 0.7) continue;
+    const haze = clamp(z0 / 150);
+    for (let i = -16; i < 16; i++) {
+      const x0 = i * cell, x1 = x0 + cell;
+      const pts = [[x0, za], [x1, za], [x1, z1], [x0, z1]].map(([X, Z]) => [960 + X * F / Z, HZ + hC * F / Z]);
+      const hv = hash2(i, j + base), col = pal[Math.floor(hv * (hv > 0.93 ? 7 : 6))];
+      poly(pts); ctx.fillStyle = mix(col, skyc, haze * 0.85); ctx.fill();
+      ctx.strokeStyle = rgba('#FFFFFF', 0.55 * (1 - haze)); ctx.lineWidth = 1.2; ctx.stroke();
+    }
+  }
+  // 地平線のかすみ
+  const hz = ctx.createLinearGradient(0, HZ - 10, 0, HZ + 60); hz.addColorStop(0, 'rgba(238,248,253,1)'); hz.addColorStop(1, 'rgba(238,248,253,0)');
+  ctx.fillStyle = hz; ctx.fillRect(0, HZ - 10, W, 70);
+  // 風車（遠い順）
+  const vis = S1T.map(o => ({ ...o, z: o.Z - cam })).filter(o => o.z > 2.6).sort((a, b) => b.z - a.z);
+  for (const o of vis) {
+    const sx = 960 + o.X * F / o.z, sy = HZ + hC * F / o.z, sh = 5.6 * F / o.z;
+    if (sx < -300 || sx > W + 300) continue;
+    const haze = clamp(o.z / 70);
+    A(1 - haze * 0.55, () => {
+      ctx.save(); ctx.globalAlpha *= 0.13; ctx.strokeStyle = '#2B4A3A'; ctx.lineWidth = Math.max(1, sh * 0.03);
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + sh * 0.55, sy + sh * 0.12); ctx.stroke(); ctx.restore();
+      turbine(sx, sy, sh, t * o.sp * 1.4 + o.ph);
+    });
+  }
+  // 1a：数字
+  const a1 = ap(t, SS('1a') + 0.2, 0.8) * gone(t, SS('1b') - 0.1, 0.5);
+  A(a1, () => {
+    ctx.save(); ctx.translate(0, (1 - a1) * 20);
+    card(110, 150, 820, 370, { accent: C.blue, fill: 'rgba(255,255,255,0.95)' });
+    txt('温室効果ガスの排出', 166, 212, { s: 36, w: 700, c: C.sub });
+    valueLine(166, 300, [{ t: '1990年', s: 58, w: 900 }, { t: '→', s: 58, w: 900, c: C.blue, gap: 12 }, { t: '2025年', s: 58, w: 900 }]);
+    valueLine(166, 470, [{ t: '約', s: 70, w: 900, c: C.blueD, gap: 8 }, { t: '46', s: 190, w: 900, c: C.blueD, gap: 4 }, { t: '%減', s: 90, w: 900, c: C.blueD }]);
+    iconDown(830, 400, 120, C.blue);
+    ctx.restore();
+  });
+  const a2 = ap(t, CH('1a', 1), 0.6) * gone(t, SS('1b') - 0.1, 0.5);
+  A(a2, () => pill(110, 590, '発電の半分以上が再生可能エネルギー', { s: 34, h: 70, bg: 'rgba(255,255,255,0.95)', bd: C.line, icon: (x, y, s) => iconTurbine(x, y, s * 1.1, t) }));
+  // 1b：タイトル
+  const a3 = ap(t, SS('1b') - 0.15, 0.7);
+  A(a3, () => {
+    ctx.save(); ctx.translate(0, (1 - a3) * 24);
+    rr(360, 330, 1200, 300, 28); ctx.fillStyle = 'rgba(255,255,255,0.95)'; ctx.fill(); ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.stroke();
+    iconFlag(440, 390, 150);
+    txt('ドイツ', 640, 430, { s: 130, w: 900, c: C.navy });
+    txt('環境・気候の基本と、COPでの立場', 640, 560, { s: 50, w: 700, c: C.blueD });
+    ctx.restore();
+  });
+}
+
+/* =========================================================
+   シーン2　国のプロフィール：ヨーロッパの地図＋数字カード
+   ========================================================= */
+function sc2(t) {
+  const s0 = SC(2).start;
+  const zk = ease(P(t, s0, s0 + 1.8));
+  const v = fit(lerpBox(GEO.boxes.eu, GEO.boxes.europe, zk), 70, 130, 950, 740, 10);
+  mapPanel(70, 130, 950, 740, () => {
+    drawMap(GEO.europe, v, c => c.id === '276' ? C.gold : C.land, { outline: { '276': { w: 3, c: C.black } } });
+    const [x, y] = mp(v, GEO.pts.DE);
+    const pk = P(t, s0 + 1.2, s0 + 3.0);
+    if (pk > 0 && pk < 1) { ctx.save(); ctx.globalAlpha = 1 - pk; stroke(5, C.red); ctx.beginPath(); ctx.arc(x, y, 40 + pk * 140, 0, 7); ctx.stroke(); ctx.restore(); }
+    txt('ドイツ', x - 8, y + 8, { s: 46, w: 900, c: C.black, al: 'center', stroke: 10 });
+  });
+  const X = 1070, Wd = 790;
+  // 2a
+  const g2a = gone(t, SS('2b') - 0.05, 0.45);
+  infoCard({ x: X, y: 210, w: Wd, h: 200, icon: iconPeople, iconS: 100, label: '人口', main: 'EU最大', ms: 70 }, ap(t, SS('2a') + 0.1) * g2a);
+  infoCard({ x: X, y: 450, w: Wd, h: 200, icon: iconFactory, iconS: 100, label: '経済', main: '大きな工業国', ms: 66, accent: C.gold }, ap(t, CH('2a', 1)) * g2a);
+  // 2b
+  const g2b = gone(t, SS('2c') - 0.05, 0.45);
+  numCard({ x: X, y: 200, w: Wd, h: 330, label: '政府の借金（政府債務）のGDP比', note: '2025年',
+    parts: [{ t: '62.9', s: 160 }, { t: '%', s: 80 }],
+    extra: () => {
+      const cx = X + Wd - 130, cy = 200 + 185, r = 70, k = ease(P(t, SS('2b') + 0.4, SS('2b') + 1.6));
+      stroke(26, C.pale2); ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.stroke();
+      stroke(26, C.blue); ctx.lineCap = 'butt'; ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * 0.629 * k); ctx.stroke();
+    } }, ap(t, SS('2b') + 0.1) * g2b);
+  A(ap(t, CH('2b', 1)) * g2b, () => pill(X, 600, '主な先進国の中では健全', { s: 36, h: 76, bg: C.greenL, icon: (x, y, s) => iconCheck(x, y, s, C.green) }));
+  // 2c：借金の上限ルールを緩める
+  const k2c = ap(t, SS('2c') + 0.05);
+  A(k2c, () => {
+    ctx.save(); ctx.translate(0, (1 - k2c) * 30);
+    card(X, 170, Wd, 200, { accent: C.red });
+    txt('借金の上限の', X + 50, 232, { s: 38, w: 900, c: C.navy });
+    txt('ルールを緩める', X + 50, 290, { s: 38, w: 900, c: C.navy });
+    const up = ease(P(t, SS('2c') + 0.6, SS('2c') + 1.8));
+    const ly = lerp(300, 236, up);
+    for (let i = 0; i < 6; i++) { const hh = 30 + i * 12, top = 350 - hh; ctx.fillStyle = top < 300 ? (up > 0.6 ? C.blue : C.redL) : C.pale2; rr(X + 450 + i * 46, top, 34, hh, 5); ctx.fill(); }
+    ctx.save(); stroke(5, C.red); ctx.setLineDash([14, 10]); ctx.beginPath(); ctx.moveTo(X + 436, ly); ctx.lineTo(X + 740, ly); ctx.stroke(); ctx.restore();
+    txt('上限', X + 426, ly, { s: 28, w: 900, c: C.red, al: 'right' });
+    if (up > 0.05) arrow(X + 760, 300, X + 760, 300 - 64 * up, C.red, 6, 18);
+    ctx.restore();
+  });
+  numCard({ x: X, y: 400, w: Wd, h: 260, label: 'インフラ特別基金', note: '2025年', icon: iconCoin, iconS: 84, iconX: 80, iconY: 62,
+    parts: [{ t: '5000億', s: 112 }, { t: 'ユーロ', s: 56, w: 800 }] }, ap(t, CH('2c', 1)));
+  const k3 = ap(t, CH('2c', 2));
+  if (k3 > 0) A(k3, () => arrow(X + 140, 668, X + 140, 694, C.green, 7, 20));
+  numCard({ x: X, y: 700, w: Wd, h: 190, label: '気候対策の基金へ', ls: 30, labelY: 42, accent: C.green, valueB: 28,
+    parts: [{ t: '毎年', s: 44, w: 800, gap: 10 }, { t: '100億', s: 84 }, { t: 'ユーロ', s: 44, w: 800 }],
+    extra: () => txt('2025年に決定', X + Wd - 40, 744, { s: 28, w: 700, c: C.sub, al: 'right' }) }, k3);
+}
+
+/* =========================================================
+   シーン3　自然と気象：偏西風の蛇行 → 2021年の大雨 → ライン川の低水位
+   ========================================================= */
+function jetY(x, v, t) {
+  const [xd, yd] = mp(v, GEO.pts.DE);
+  const yc = yd - 30, lam = 640;
+  const A_ = lerp(24, 125, ease(P(t, SS('3b') + 0.2, SS('3b') + 2.4)));
+  const tStop = CHf('3b', 0, 0.8);
+  const phStop = Math.PI / 2 - 2 * Math.PI * xd / lam;
+  const ph = t < tStop ? phStop - 0.85 * (tStop - t) : phStop;
+  return yc + A_ * Math.sin(2 * Math.PI * x / lam + ph);
+}
+function sc3(t) {
+  const s0 = SC(3).start;
+  const tz = SS('3c');
+  const kz = ease(P(t, tz - 0.1, tz + 1.8));                     // 拡大
+  const kin = ease(P(t, CH('3c', 1) - 0.4, CH('3c', 1) + 0.6));   // 谷の断面を出す
+  const mapA = gone(t, SS('3d') - 0.05, 0.5);
+  const mw = lerp(1800, 900, kin);
+  const v = fit(lerpBox(GEO.boxes.atlantic, GEO.boxes.germany, kz), 60, 128, mw, 752, 8);
+  A(mapA, () => mapPanel(60, 128, mw, 752, () => {
+    const beA = ap(t, tz + 0.8, 0.8);
+    drawMap(GEO.europe, v, c => c.id === '276' ? C.gold : (c.id === '056' && beA > 0 ? mix('#E3ECF3', '#F8DE8A', beA) : C.land),
+      { outline: { '276': { w: 2.5, c: C.black }, '056': beA > 0 ? { w: 2, c: rgba('#1F1F1F', beA) } : null } });
+    if (kz > 0.2) A((kz - 0.2) / 0.8, () => drawMap(GEO.detail, v, c => c.id === '276' ? C.gold : c.id === '056' ? mix('#E3ECF3', '#F8DE8A', beA) : C.land,
+      { outline: { '276': { w: 2.5, c: C.black }, '056': { w: 2, c: C.black } } }));
+    // 偏西風
+    const jA = (1 - P(t, tz - 0.4, tz + 0.4)) * ap(t, s0 + 0.3, 0.8);
+    A(jA, () => {
+      const x0 = 60, x1 = 60 + mw, pts = [];
+      for (let x = x0 - 20; x <= x1 + 20; x += 8) pts.push([x, jetY(x, v, t)]);
+      ctx.save(); stroke(34, rgba(C.blue, 0.25)); polyline(pts); ctx.stroke();
+      stroke(5, C.blueD); polyline(pts); ctx.stroke(); ctx.restore();
+      for (let i = 0; i < 14; i++) {
+        const x = x0 + frac((i * 130 + t * 150) / 1820) * 1820; const y = jetY(x, v, t), y2 = jetY(x + 4, v, t);
+        const a = Math.atan2(y2 - y, 4);
+        ctx.save(); ctx.translate(x, y); ctx.rotate(a); stroke(6, '#FFFFFF'); ctx.beginPath(); ctx.moveTo(-10, -12); ctx.lineTo(4, 0); ctx.lineTo(-10, 12); ctx.stroke(); ctx.restore();
+      }
+      const lx = 330; A(ap(t, s0 + 0.6), () => pill(lx, jetY(lx, v, t) - 70, '偏西風', { s: 36, h: 70, bg: '#FFFFFF', bd: C.blue, al: 'center', icon: (x, y, s) => arrow(x - s * 0.4, y, x + s * 0.45, y, C.blueD, s * 0.16, s * 0.4) }));
+      const [xd, yd] = mp(v, GEO.pts.DE);
+      A(ap(t, SS('3b') + 0.4) * (1 - ap(t, CH('3b', 1))), () => pill(xd + 330, jetY(xd + 320, v, t) - 80, '蛇行', { s: 36, h: 70, bg: '#FFFFFF', bd: C.blue, al: 'center' }));
+      A(ap(t, CHf('3b', 0, 0.8)), () => pill(xd + 300, 200, '蛇行が止まる', { s: 36, h: 72, bg: '#FFFFFF', bd: C.navy, al: 'center', icon: (x, y, s) => iconPause(x, y, s * 0.8) }));
+      // 居座る：高気圧と雨雲
+      const kb = ap(t, CH('3b', 1), 0.7);
+      A(kb, () => {
+        const hx = xd + 320, hy = jetY(hx, v, t) - 120;
+        ctx.fillStyle = C.goldL; stroke(5, C.goldD); ctx.beginPath(); ctx.arc(hx, hy, 52, 0, 7); ctx.fill(); ctx.stroke();
+        txt('高', hx, hy + 2, { s: 52, w: 900, c: '#8A6A00', al: 'center' });
+        txt('高気圧', hx, hy + 88, { s: 32, w: 900, c: C.navy, al: 'center', stroke: 8 });
+        iconRainCloud(xd - 10, yd - 70, 170, t);
+        txt('雨雲', xd - 10, yd + 70, { s: 32, w: 900, c: C.navy, al: 'center', stroke: 8 });
+        pill(xd - 330, yd - 160, '同じ場所に居座る', { s: 32, h: 66, bg: '#FFFFFF', bd: C.red, al: 'center', icon: (x, y, s) => iconPin(x, y, s) });
+      });
+    });
+    // 2021年の大雨（拡大後）
+    const kc = ap(t, tz + 1.4, 0.8);
+    A(kc, () => {
+      const [ax, ay] = mp(v, GEO.pts.ahr);
+      // アール川
+      ctx.save(); stroke(7, C.blueD); polyline(GEO.pts.ahrRiver.map(p => mp(v, p))); ctx.stroke(); ctx.restore();
+      ctx.save(); stroke(4, rgba(C.blue, 0.8)); polyline(GEO.pts.rhine.map(p => mp(v, p))); ctx.stroke(); ctx.restore();
+      const flood = ap(t, CH('3c', 2), 1.0);
+      if (flood > 0) { const pulse = 0.5 + 0.5 * Math.sin(t * 4); ctx.save(); ctx.globalAlpha = flood * (0.25 + 0.2 * pulse); ctx.fillStyle = C.blue; ctx.beginPath(); ctx.arc(ax, ay, 46 + 10 * pulse, 0, 7); ctx.fill(); ctx.restore(); }
+      txt('アール川', ax + 40, ay + 44, { s: 32, w: 900, c: C.blueD, stroke: 8 });
+      const [bx, by] = mp(v, GEO.pts.BE);
+      txt('ベルギー', bx - 30, by - 10, { s: 34, w: 900, c: C.navy, al: 'center', stroke: 8 });
+      const [dx, dy] = mp(v, GEO.pts.DE);
+      txt('ドイツ', dx + 40, dy + 60, { s: 40, w: 900, c: C.navy, al: 'center', stroke: 9 });
+      // 動きの遅い低気圧
+      const drift = ease(P(t, tz + 1.4, tz + 7));
+      const lx = lerp(ax - 200, ax - 10, drift), ly = ay - 150;
+      iconRainCloud(lx, ly, 200, t);
+      rain(lx - 90, ly + 40, 180, 110, t, C.blueD, 12);
+      pill(lx, ly - 110, '動きの遅い低気圧', { s: 30, h: 62, bg: '#FFFFFF', bd: C.blueD, al: 'center' });
+    });
+    A(kc, () => pill(100, 190, '2021年', { s: 38, h: 72, bg: C.navy, c: '#FFFFFF' }));
+  }));
+  // 谷の断面
+  const vA = kin * mapA;
+  A(vA, () => {
+    const x0 = lerp(1900, 990, kin), y0 = 128, w = 870, h = 752;
+    ctx.save(); rr(x0, y0, w, h, 24); const g = ctx.createLinearGradient(0, y0, 0, y0 + h); g.addColorStop(0, '#DDEBF4'); g.addColorStop(1, '#F6FAFD'); ctx.fillStyle = g; ctx.fill(); ctx.clip();
+    const fl = x0 + 380, fr = x0 + 490, fy = y0 + 640;
+    const L = [[x0, y0 + 300], [x0 + 120, y0 + 330], [x0 + 260, y0 + 470], [fl, fy]], R = [[fr, fy], [x0 + 620, y0 + 450], [x0 + 760, y0 + 310], [x0 + w, y0 + 280]];
+    // 水
+    const rise = ease(P(t, CH('3c', 1) + 0.3, CH('3c', 2) + 1.5));
+    const wy = lerp(fy - 6, y0 + 470, rise);
+    ctx.fillStyle = rgba(C.blue, 0.75); ctx.fillRect(x0, wy, w, h);
+    stroke(3, '#FFFFFF'); for (let i = 0; i < 6; i++) { const xx = x0 + frac(i * 0.17 + t * 0.06) * w; ctx.beginPath(); ctx.moveTo(xx, wy + 12); ctx.quadraticCurveTo(xx + 20, wy + 4, xx + 40, wy + 12); ctx.stroke(); }
+    // 斜面
+    poly([[x0, y0 + h], ...L, ...R, [x0 + w, y0 + h]]); const sg = ctx.createLinearGradient(0, y0 + 280, 0, y0 + h); sg.addColorStop(0, '#BFD9C3'); sg.addColorStop(1, '#93B59C'); ctx.fillStyle = sg; ctx.fill();
+    // 水（谷の中）
+    ctx.save(); poly([[x0, y0 + h], ...L, ...R, [x0 + w, y0 + h]]); ctx.clip();
+    ctx.restore();
+    ctx.save(); poly([...L, ...R, [x0 + w, y0 - 10], [x0, y0 - 10]]); ctx.clip(); ctx.fillStyle = rgba(C.blue, 0.78); ctx.fillRect(x0, wy, w, h); ctx.restore();
+    // 木
+    const tr = rng(9);
+    for (let i = 0; i < 16; i++) {
+      const side = i % 2, k = tr();
+      const seg = side ? R : L; const a = seg[1], b = seg[2];
+      const tx_ = lerp(a[0], b[0], k), ty_ = lerp(a[1], b[1], k) - 4;
+      if (ty_ > wy - 6) continue;
+      ctx.fillStyle = '#6E9E7C'; poly([[tx_, ty_ - 46], [tx_ - 16, ty_], [tx_ + 16, ty_]]); ctx.fill();
+    }
+    // 雨雲と雨
+    cloud(x0 + 300, y0 + 110, 300, '#BCCCDA'); cloud(x0 + 560, y0 + 100, 260, '#C9D7E3');
+    rain(x0 + 120, y0 + 150, 640, 330, t, C.blueD, 34, 1.3);
+    // ラベル
+    txt('狭い谷', x0 + w / 2 - 10, y0 + 230, { s: 36, w: 900, c: C.navy, al: 'center', stroke: 8 });
+    arrow(x0 + 330, y0 + 270, x0 + 400, y0 + 420, C.navy, 4, 16); arrow(x0 + 540, y0 + 270, x0 + 470, y0 + 420, C.navy, 4, 16);
+    A(ap(t, CH('3c', 1) + 0.3), () => pill(x0 + 30, y0 + 52, '大雨が降り続く', { s: 30, h: 62, bg: '#FFFFFF', bd: C.blueD }));
+    A(ap(t, CH('3c', 2) + 0.2), () => pill(x0 + w - 30, y0 + 540, '川が氾濫', { s: 34, h: 68, bg: '#FFFFFF', bd: C.red, c: C.red, al: 'right', icon: (x, y, s) => iconWarn(x, y, s * 0.9) }));
+    ctx.restore();
+    rr(x0, y0, w, h, 24); ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.stroke();
+  });
+  // 3d：数字カード
+  const g3d = gone(t, SS('3e') - 0.05, 0.45);
+  A(ap(t, SS('3d') + 0.05) * g3d, () => pill(960, 200, '2021年の大雨　温暖化の影響の分析', { s: 38, h: 78, bg: C.navy, c: '#FFFFFF', al: 'center' }));
+  numCard({ x: 150, y: 290, w: 770, h: 420, label: '1日の雨量', ls: 40, note: '2021年の大雨', icon: (x, y, s) => { iconRainCloud(x, y, s, t); }, iconS: 150, iconX: 130, iconY: 120,
+    parts: [{ t: '3〜19', s: 160 }, { t: '%増', s: 80 }] }, ap(t, SS('3d') + 0.2) * g3d);
+  numCard({ x: 1000, y: 290, w: 770, h: 420, label: '起こりやすさ', ls: 40, note: '2021年の大雨', accent: C.red, icon: (x, y, s) => iconUp(x, y, s, C.red), iconS: 120, iconX: 110, iconY: 120,
+    parts: [{ t: '1.2〜9', s: 160 }, { t: '倍', s: 80 }] }, ap(t, CH('3d', 1)) * g3d);
+  // 3e：ライン川の水位
+  const k3e = ap(t, SS('3e') - 0.05, 0.7);
+  A(k3e, () => {
+    const x0 = 80, y0 = 140, w = 1150, h = 720;
+    ctx.save(); rr(x0, y0, w, h, 24); ctx.fillStyle = '#FBF8EE'; ctx.fill(); ctx.clip();
+    const sky = ctx.createLinearGradient(0, y0, 0, y0 + 330); sky.addColorStop(0, '#FFF3C9'); sky.addColorStop(1, '#FBF8EE'); ctx.fillStyle = sky; ctx.fillRect(x0, y0, w, 330);
+    iconSun(x0 + 150, y0 + 120, 56, t);
+    // 川の断面
+    const bank = [[x0, y0 + 380], [x0 + 170, y0 + 400], [x0 + 300, y0 + 600], [x0 + 850, y0 + 600], [x0 + 980, y0 + 400], [x0 + w, y0 + 380]];
+    const drop = ease(P(t, SS('3e') + 0.6, SS('3e') + 3.2));
+    const normY = y0 + 430, lowY = lerp(normY, y0 + 540, drop);
+    ctx.save(); poly([...bank, [x0 + w, y0 + h], [x0, y0 + h]]); ctx.fillStyle = C.sand; ctx.fill(); ctx.restore();
+    ctx.save(); poly([[x0, y0 - 10], ...bank, [x0 + w, y0 - 10]]); ctx.clip(); ctx.fillStyle = rgba(C.blue, 0.8); ctx.fillRect(x0, lowY, w, h); ctx.restore();
+    // ふだんの水位
+    ctx.save(); stroke(4, C.blueD); ctx.setLineDash([14, 10]); ctx.beginPath(); ctx.moveTo(x0 + 120, normY); ctx.lineTo(x0 + w - 120, normY); ctx.stroke(); ctx.restore();
+    txt('ふだんの水位', x0 + w - 130, normY - 28, { s: 28, w: 700, c: C.blueD, al: 'right' });
+    if (drop > 0.1) arrow(x0 + 150, normY + 10, x0 + 150, lowY + 4, C.red, 7, 22);
+    A(drop, () => txt('水位が下がる', x0 + 175, (normY + lowY) / 2 + 4, { s: 32, w: 900, c: C.red, stroke: 6, sc: C.sand }));
+    // 船（はしけ）
+    const bx = x0 + 690 + Math.sin(t * 0.8) * 5, by = lowY + 4;
+    ctx.save(); ctx.translate(bx, by); ctx.scale(0.78, 0.78);
+    ctx.fillStyle = C.navy; poly([[-220, -34], [230, -34], [190, 26], [-190, 26]]); ctx.fill();
+    [C.blue, C.gold, C.red, C.blueD].forEach((c, i) => { ctx.fillStyle = c; rr(-190 + i * 96, -96, 88, 60, 4); ctx.fill(); });
+    ctx.fillStyle = '#FFFFFF'; rr(150, -110, 60, 76, 6); ctx.fill(); stroke(3); ctx.stroke();
+    ctx.restore();
+    A(ap(t, CH('3e', 1)), () => pill(x0 + w / 2 + 60, y0 + 250, '船の輸送に影響', { s: 38, h: 76, bg: '#FFFFFF', bd: C.red, c: C.red, al: 'center', icon: (x, y, s) => iconWarn(x, y, s * 0.9) }));
+    pill(x0 + 260, y0 + 110, '夏の干ばつ', { s: 38, h: 76, bg: '#FFFFFF', bd: C.goldD });
+    ctx.restore();
+    rr(x0, y0, w, h, 24); ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.stroke();
+    // 地図：ライン川
+    const v2 = fit(GEO.boxes.rhine, 1270, 140, 570, 720, 30);
+    mapPanel(1270, 140, 570, 720, () => {
+      drawMap(GEO.detail, v2, c => c.id === '276' ? C.goldL : C.land, { outline: { '276': { w: 2, c: C.grayD } } });
+      ctx.save(); stroke(9, C.blueD); polyline(GEO.pts.rhine.map(p => mp(v2, p))); ctx.stroke(); ctx.restore();
+      const p = mp(v2, GEO.pts.rhine[12]);
+      txt('ライン川', p[0] + 26, p[1], { s: 40, w: 900, c: C.blueD, stroke: 9 });
+    });
+  });
+}
+
+/* =========================================================
+   シーン4　排出と目標
+   ========================================================= */
+function sc4(t) {
+  // 4a〜4c：棒グラフとカード
+  const g4 = gone(t, SS('4d') - 0.05, 0.45);
+  const dx = lerp(400, 0, ease(P(t, SS('4b') - 0.3, SS('4b') + 0.5)));
+  A(ap(t, SC(4).start + 0.2) * g4, () => {
+    ctx.save(); ctx.translate(dx, 0);
+    txt('温室効果ガスの排出（ドイツ）', 560, 190, { s: 42, w: 900, c: C.navy, al: 'center' });
+    const base = 790, maxH = 420;
+    stroke(4, C.gray); ctx.beginPath(); ctx.moveTo(150, base); ctx.lineTo(970, base); ctx.stroke();
+    const bars = [{ x: 220, y: '1990年', v: 12.3, lab: '12.3', c: '#9FB6CA', t0: CH('4a', 1) }, { x: 660, y: '2025年', v: 6.6, lab: '6.6', c: C.blue, t0: SS('4a') + 0.3 }];
+    for (const b of bars) {
+      const k = ease(P(t, b.t0, b.t0 + 1.0)), hh = maxH * b.v / 12.3 * k;
+      rr(b.x, base - hh, 240, hh, 10); ctx.fillStyle = b.c; ctx.fill();
+      txt(b.y, b.x + 120, base + 44, { s: 40, w: 900, c: C.navy, al: 'center' });
+      A(P(t, b.t0 + 0.5, b.t0 + 1.0), () => valueLine(b.x + 120, base - hh - 24, [{ t: b.lab, s: 76 }, { t: '億トン', s: 38, w: 800 }], 'center'));
+    }
+    const ka = ease(P(t, CH('4a', 1) + 1.2, CH('4a', 1) + 2.2));
+    if (ka > 0) A(ka, () => {
+      const yTop = base - maxH, yLow = base - maxH * 6.6 / 12.3;
+      ctx.save(); stroke(3, C.grayD); ctx.setLineDash([10, 8]); ctx.beginPath(); ctx.moveTo(470, yTop); ctx.lineTo(950, yTop); ctx.stroke(); ctx.restore();
+      arrow(935, yTop + 6, 935, lerp(yTop + 10, yLow - 6, ka), C.blueD, 8, 26);
+    });
+    ctx.restore();
+  });
+  const g4b = gone(t, SS('4c') - 0.05, 0.4);
+  numCard({ x: 1080, y: 250, w: 740, h: 360, label: '一人あたりの排出', note: '2025年', approx: true, icon: (x, y, s) => person(x, y, s), iconS: 130, iconX: 120, iconY: 200,
+    parts: [{ t: '7.8', s: 170 }, { t: 'トン', s: 70 }] }, ap(t, SS('4b')) * g4b * g4);
+  numCard({ x: 1080, y: 250, w: 740, h: 360, label: '1850年からの累積排出', note: '歴史的な責任もある', accent: C.red, icon: iconLayers, iconS: 120, iconX: 115, iconY: 200,
+    parts: [{ t: '世界', s: 70, gap: 8 }, { t: '6', s: 170, gap: 8 }, { t: '位', s: 70 }] }, ap(t, SS('4c')) * g4);
+  // 4d：法律の目標
+  const g4d = gone(t, SS('4e') - 0.05, 0.45);
+  A(ap(t, SS('4d')) * g4d, () => {
+    txt('法律で定めた削減目標（1990年比）', 960, 190, { s: 44, w: 900, c: C.navy, al: 'center' });
+    const base = 640, maxH = 380;
+    stroke(4, C.gray); ctx.beginPath(); ctx.moveTo(160, base); ctx.lineTo(1800, base); ctx.stroke();
+    const cols = [
+      { x: 330, yr: '1990年', h: 1.0, lab: '基準', c: '#9FB6CA', t0: SS('4d') + 0.2 },
+      { x: 700, yr: '2030年', h: 0.35, lab: '65%減', c: C.blue, t0: CHf('4d', 0, 0.62) },
+      { x: 1030, yr: '2040年', h: 0.12, lab: '88%減', c: C.blue, t0: CHf('4d', 1, 0.05) },
+      { x: 1330, yr: '2045年', h: 0, lab: '実質ゼロ', c: C.blueD, t0: CHf('4d', 1, 0.55) },
+      { x: 1620, yr: '2050年以降', h: -0.09, lab: '排出＜吸収', c: C.green, t0: CH('4d', 2) },
+    ];
+    const pathPts = [];
+    for (const b of cols) {
+      const k = ease(P(t, b.t0, b.t0 + 0.9)); if (k <= 0) continue;
+      const hh = maxH * b.h * k;
+      if (b.h > 0) { rr(b.x - 90, base - hh, 180, hh, 8); ctx.fillStyle = b.c; ctx.fill(); }
+      else if (b.h < 0) { rr(b.x - 90, base, 180, -hh, 8); ctx.fillStyle = b.c; ctx.fill(); }
+      else { ctx.fillStyle = b.c; ctx.beginPath(); ctx.arc(b.x, base, 16 * k, 0, 7); ctx.fill(); }
+      A(k, () => {
+        txt(b.yr, b.x, 760, { s: 38, w: 900, c: C.navy, al: 'center' });
+        const ly = b.h > 0 ? base - hh - 40 : base - 50;
+        txt(b.lab, b.x, ly, { s: b.lab === '基準' ? 38 : 50, w: 900, c: b.lab === '基準' ? C.sub : (b.h < 0 ? C.green : C.blueD), al: 'center' });
+      });
+      pathPts.push([b.x, base - Math.max(0, maxH * b.h * k)]);
+    }
+  });
+  // 4e：憲法裁判所と天秤
+  const k4e = ap(t, SS('4e') - 0.05, 0.6);
+  A(k4e, () => {
+    pill(960, 180, '2021年　憲法裁判所', { s: 38, h: 78, bg: C.navy, c: '#FFFFFF', al: 'center', icon: (x, y, s) => { ctx.save(); ctx.globalAlpha *= 1; iconCourt(x, y, s * 0.95); ctx.restore(); } });
+    const kq = ap(t, CH('4e', 1), 0.7);
+    A(kq, () => {
+      card(310, 240, 1300, 150, { accent: C.gold });
+      txt('『削減を先送りすると、', 960, 290, { s: 44, w: 900, c: C.navy, al: 'center' });
+      txt('将来の世代の自由を不当に奪う』', 960, 350, { s: 44, w: 900, c: C.navy, al: 'center' });
+    });
+    // 天秤
+    const fix = ease(P(t, CH('4e', 3) - 0.1, CH('4e', 3) + 1.3));
+    const tilt = lerp(0.13, 0, fix);
+    const cx = 960, cy = 470, half = 400;
+    ctx.fillStyle = C.navy; poly([[cx - 70, 770], [cx + 70, 770], [cx + 14, cy], [cx - 14, cy]]); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, 16, 0, 7); ctx.fill();
+    const ex = Math.cos(tilt) * half, ey = Math.sin(tilt) * half;
+    stroke(12, C.navy); ctx.beginPath(); ctx.moveTo(cx - ex, cy - ey); ctx.lineTo(cx + ex, cy + ey); ctx.stroke();
+    const pans = [{ x: cx - ex, y: cy - ey, lab: '今の世代', n: lerp(1, 3, fix) }, { x: cx + ex, y: cy + ey, lab: '将来の世代', n: lerp(5, 3, fix) }];
+    pans.forEach((p, i) => {
+      stroke(3, C.navy); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - 120, p.y + 110); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + 120, p.y + 110); ctx.stroke();
+      ctx.fillStyle = C.pale2; ctx.beginPath(); ctx.ellipse(p.x, p.y + 112, 150, 22, 0, 0, 7); ctx.fill(); stroke(4); ctx.stroke();
+      // 「削減」の重り（中央にそろえて積む）
+      const cnt = Math.ceil(p.n - 1e-6), full = Math.floor(p.n + 1e-6), part = p.n - full;
+      for (let j = 0; j < cnt; j++) {
+        const a = j < full ? 1 : part;
+        const row = Math.floor(j / 3), inRow = Math.min(3, cnt - row * 3), col = j % 3;
+        A(a, () => { const bx = p.x - inRow * 36 + col * 72 + 4, by = p.y + 92 - row * 50 - 46; rr(bx, by, 64, 46, 6); ctx.fillStyle = '#7E8F9E'; ctx.fill(); txt('削減', bx + 32, by + 24, { s: 22, w: 900, c: '#FFFFFF', al: 'center' }); });
+      }
+      const ly2 = p.y + 190;
+      if (i === 0) { person(p.x - 150, ly2, 54, '#FFFFFF'); person(p.x - 100, ly2, 58, C.pale2); }
+      else { person(p.x - 150, ly2 + 4, 46, C.goldL); person(p.x - 106, ly2 + 4, 46, '#FFFFFF'); }
+      txt(p.lab, p.x - 60, ly2 + 6, { s: 36, w: 900, c: C.navy });
+    });
+    A(ap(t, CH('4e', 3) + 0.6), () => pill(cx, 830, '目標を強化', { s: 40, h: 80, bg: C.blueD, c: '#FFFFFF', al: 'center', icon: (x, y, s) => iconUp(x, y, s * 0.9, '#FFFFFF') }));
+  });
+}
+
+/* =========================================================
+   シーン5　エネルギー：電源別の発電量（2025年）
+   ========================================================= */
+const POWER = [
+  { n: '風力', v: 132, lab: '約132TWh', c: '#4AA8DE' },
+  { n: '太陽光', v: 87, lab: '約87TWh', c: '#F2C200' },
+  { n: '褐炭', v: 67, lab: '約67TWh', c: '#8C7B6B' },
+  { n: '天然ガス', v: 52, lab: '約52TWh', c: '#AEB9C4' },
+  { n: 'バイオマス', v: 41, lab: '約41TWh', c: '#6CBF8F' },
+  { n: '石炭（無煙炭）', v: 27, lab: '約27TWh', c: '#3A3A3A' },
+  { n: '水力', v: 18, lab: '約18TWh', c: '#7FC8E8' },
+  { n: '原子力', v: 0, lab: '0', c: '#C9B6D9' },
+];
+function sc5(t) {
+  const s0 = SC(5).start;
+  const shrink = ease(P(t, SS('5c') - 0.3, SS('5c') + 0.6));
+  const sk = lerp(1, 0.86, shrink);
+  A(ap(t, s0 + 0.1, 0.6), () => {
+    ctx.save(); ctx.translate(90, 150); ctx.scale(sk, sk);
+    txt('電源別の発電量（2025年・公共電力網）', 0, 30, { s: 40, w: 900, c: C.navy });
+    const lx = 300, bx = 320, maxL = 650, y0 = 110, pitch = 82;
+    POWER.forEach((p, i) => {
+      const y = y0 + i * pitch;
+      const k = ease(P(t, s0 + 0.5 + i * 0.12, s0 + 1.5 + i * 0.12));
+      // 強調
+      let hl = 0;
+      if (i === 0) hl = ap(t, SS('5b')) * gone(t, CH('5b', 1) + 0.1, 0.4);
+      if (i === 1 || i === 2) hl = ap(t, CH('5b', 1)) * gone(t, SS('5c'), 0.4);
+      if (hl > 0) A(hl, () => { rr(-10, y - 36, 1150, 72, 14); ctx.fillStyle = C.goldL; ctx.fill(); });
+      txt(p.n, lx, y, { s: 34, w: 800, c: C.navy, al: 'right' });
+      const L = maxL * p.v / 132 * k;
+      if (p.v > 0) { rr(bx, y - 24, Math.max(4, L), 48, 8); ctx.fillStyle = p.c; ctx.fill(); }
+      else { stroke(3, C.gray); ctx.beginPath(); ctx.moveTo(bx, y - 24); ctx.lineTo(bx, y + 24); ctx.stroke(); }
+      A(P(t, s0 + 1.0 + i * 0.12, s0 + 1.6 + i * 0.12), () => txt(p.lab, bx + L + 18, y + 2, { s: 34, w: 900, c: C.navy }));
+    });
+    // 最大／初めて上回る
+    A(ap(t, SS('5b') + 0.2) * gone(t, CH('5b', 1) + 0.1, 0.4), () => pill(320 + 650 + 210, y0, '最大の電源', { s: 32, h: 64, bg: C.blueD, c: '#FFFFFF' }));
+    A(ap(t, CH('5b', 1) + 0.2) * gone(t, SS('5c'), 0.4), () => {
+      const y1 = y0 + pitch, y2 = y0 + 2 * pitch, xx = 320 + 650 * 87 / 132 + 200;
+      stroke(5, C.goldD); ctx.beginPath(); ctx.moveTo(xx, y1); ctx.lineTo(xx + 30, y1); ctx.lineTo(xx + 30, y2); ctx.lineTo(xx, y2); ctx.stroke();
+      pill(xx + 50, (y1 + y2) / 2, '太陽光が初めて褐炭を上回る', { s: 30, h: 62, bg: '#FFFFFF', bd: C.goldD });
+    });
+    ctx.restore();
+  });
+  // 再エネの割合
+  numCard({ x: 1380, y: 230, w: 470, h: 330, label: '再エネの割合', note: '2025年・発電', accent: C.green,
+    parts: [{ t: '55.9', s: 130 }, { t: '%', s: 64 }] }, ap(t, SS('5a') + 0.4) * gone(t, CH('5b', 1), 0.45));
+  // 5c：原子力と石炭火力
+  const g5c = gone(t, SS('5d') - 0.05, 0.45);
+  infoCard({ x: 1150, y: 230, w: 700, h: 230, icon: iconAtom, iconS: 110, label: '原子力', labelY: 48, main: ['2023年4月', 'すべて停止'], ms: 46, mainY: 116, accent: C.blue,
+    extra: () => iconCheck(1150 + 640, 230 + 50, 50, C.green) }, ap(t, SS('5c') + 0.2) * g5c);
+  infoCard({ x: 1150, y: 500, w: 700, h: 230, icon: iconCoal, iconS: 110, label: '石炭火力', labelY: 48, main: ['遅くとも2038年', 'までにやめる'], ms: 46, mainY: 116, accent: C.black }, ap(t, CH('5c', 1)) * g5c);
+  // 5d：電気代
+  numCard({ x: 1150, y: 230, w: 700, h: 420, label: '家庭向けの電気代（平均）', note: '2024年', accent: C.red, icon: iconPlug, iconS: 100, iconX: 90, iconY: 170,
+    parts: [{ t: '41.2', s: 140 }, { t: 'セント', s: 56, w: 800 }],
+    extra: () => { txt('1キロワット時あたり', 1150 + 50, 230 + 122, { s: 32, w: 800, c: C.navy }); badge('高い', 1150 + 700 - 34, 230 + 56, C.red, 'right', 32); } }, ap(t, CH('5d', 1) - 0.2));
+  A(ap(t, SS('5d')) * (1 - ap(t, CH('5d', 1) - 0.2)), () => pill(1500, 440, '一方で電気代は高い', { s: 38, h: 80, bg: '#FFFFFF', bd: C.red, c: C.red, al: 'center', icon: (x, y, s) => iconPlug(x, y, s * 0.9) }));
+}
+
+/* =========================================================
+   シーン6　課題と取り組み
+   ========================================================= */
+function sc6(t) {
+  const g6a = gone(t, SS('6b') - 0.05, 0.45);
+  // 6a 左：買い取り制度
+  A(ap(t, SS('6a') + 0.05) * g6a, () => {
+    card(80, 150, 840, 700, { accent: C.gold });
+    pill(130, 210, '2000年　大規模に開始', { s: 34, h: 70, bg: C.navy, c: '#FFFFFF' });
+    iconHouse(330, 470, 300, true);
+    iconSun(560, 330, 40, t);
+    iconCoin(640, 520, 110);
+    arrow(420, 500, 570, 520, C.goldD, 7, 22);
+    txt('再エネの電気を', 130, 700, { s: 44, w: 900 });
+    txt('決まった価格で長く買い取る制度', 130, 770, { s: 44, w: 900 });
+  });
+  // 6a 右：パネル価格の値下がり（数字なし）
+  A(ap(t, CH('6a', 2) - 0.2) * g6a, () => {
+    card(980, 150, 860, 700, { accent: C.blue });
+    txt('世界の太陽光パネルの価格', 1030, 210, { s: 40, w: 900 });
+    const gx = 1060, gy = 280, gw = 700, gh = 400;
+    stroke(4, C.gray); ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx, gy + gh); ctx.lineTo(gx + gw, gy + gh); ctx.stroke();
+    txt('価格', gx - 14, gy - 6, { s: 26, w: 700, c: C.sub, al: 'left', bl: 'bottom' });
+    txt('時間', gx + gw, gy + gh + 30, { s: 26, w: 700, c: C.sub, al: 'right' });
+    const k = ease(P(t, CH('6a', 2), CH('6a', 2) + 2.2));
+    const pts = []; for (let i = 0; i <= 60 * k; i++) { const u = i / 60; pts.push([gx + 20 + u * (gw - 40), gy + 30 + (gh - 70) * (1 - Math.exp(-u * 3.2)) / (1 - Math.exp(-3.2))]); }
+    if (pts.length > 1) { stroke(8, C.blueD); polyline(pts); ctx.stroke(); const p = pts[pts.length - 1], q = pts[pts.length - 2]; arrow(q[0], q[1], p[0] + (p[0] - q[0]) * 2, p[1] + (p[1] - q[1]) * 2, C.blueD, 8, 28); }
+    A(P(t, CH('6a', 2) + 1.4, CH('6a', 2) + 2.0), () => pill(1410, 760, '値下がりのきっかけ', { s: 36, h: 74, bg: C.pale, al: 'center', icon: (x, y, s) => iconGlobe(x, y, s) }));
+  });
+  // 6b：デポジットと定額切符
+  const g6b = gone(t, SS('6c') - 0.05, 0.45);
+  A(ap(t, SS('6b')) * g6b, () => {
+    card(80, 160, 840, 680, { accent: C.green });
+    iconMachine(500, 420, 300);
+    txt('ペットボトルや缶を返すと', 130, 690, { s: 44, w: 900 });
+    txt('お金が戻る仕組み', 130, 760, { s: 44, w: 900 });
+  });
+  A(ap(t, CH('6b', 1)) * g6b, () => {
+    card(1000, 160, 840, 680, { accent: C.red });
+    iconTrain(1320, 420, 300); iconTicket(1600, 520, 190);
+    txt('全国の地域交通が乗り放題の', 1050, 690, { s: 44, w: 900 });
+    txt('定額切符', 1050, 760, { s: 44, w: 900 });
+  });
+  // 6c：課題
+  A(ap(t, SS('6c') - 0.05), () => pill(960, 190, '課題', { s: 44, h: 84, bg: C.red, c: '#FFFFFF', al: 'center', icon: (x, y, s) => iconWarn(x, y, s * 0.9, '#FFFFFF') }));
+  infoCard({ x: 120, y: 280, w: 820, h: 520, accent: C.red, main: ['自動車と暖房の', '削減が遅れている'], ms: 50,
+    mainTop: 390, extra: () => { iconCar(330, 430, 220); iconRadiator(690, 440, 170); } }, ap(t, SS('6c') + 0.2));
+  infoCard({ x: 980, y: 280, w: 820, h: 520, accent: C.red, main: ['高い電気代が', '産業を苦しめている'], ms: 50, mainTop: 390,
+    extra: () => { iconFactory(1220, 420, 220); iconPlug(1560, 420, 170); badge('高い', 1700, 360, C.red, 'center', 34); } }, ap(t, CH('6c', 1)));
+}
+
+/* =========================================================
+   シーン7　交渉での立場
+   ========================================================= */
+function stanceCard(y, accent, label, main, sub, k, hl) {
+  infoCard({ x: 80, y, w: 840, h: 210, accent, label, labelY: 50, main, ms: 50, mainY: 112, extra: () => {
+    if (sub) txt(sub, 130, y + 172, { s: 28, w: 700, c: C.sub });
+    if (hl > 0) A(hl, () => { rr(80, y, 840, 210, 22); stroke(5, accent); ctx.stroke(); });
+  } }, k);
+}
+function sc7(t) {
+  const kA = ap(t, SS('7a') + 0.05), kB = ap(t, SS('7b')), kC = ap(t, SS('7f'));
+  const now = t < SS('7b') ? 0 : t < SS('7f') ? 1 : 2;
+  stanceCard(150, C.blue, '基本スタンス', '賛成（EUとして交渉）', '1.5℃・化石燃料からの移行に賛成', kA, now === 0 ? 1 : 0);
+  stanceCard(390, C.gold, '一番強いカード', 'すべての排出国の削減', '＋資金を出す国の拡大', kB, now === 1 ? 1 : 0);
+  stanceCard(630, C.red, '最大の弱点', '海外クレジット', 'EUの2040年目標で使えるように／自動車産業を守る姿勢', kC, now === 2 ? 1 : 0);
+  const RX = 970, RY = 150, RW = 880, RH = 690;
+  // 7a：EUの地図
+  A(ap(t, SS('7a') + 0.2) * gone(t, SS('7b') - 0.05, 0.45), () => {
+    const v = fit(GEO.boxes.eu, RX, RY, RW, RH, 20);
+    mapPanel(RX, RY, RW, RH, () => {
+      drawMap(GEO.europe, v, c => c.id === '276' ? C.gold : c.eu ? '#BFE0F4' : C.land, { outline: { '276': { w: 3, c: C.black } } });
+      const [x, y] = mp(v, GEO.pts.DE); txt('ドイツ', x, y + 6, { s: 38, w: 900, c: C.black, al: 'center', stroke: 9 });
+    });
+    iconEU(RX + RW - 110, RY + 80, 110);
+    pill(RX + RW - 190, RY + 80, 'EUの一員', { s: 32, h: 64, bg: '#FFFFFF', bd: C.blueD, al: 'right' });
+  });
+  // 7b・7c：世界地図
+  A(ap(t, SS('7b') + 0.2) * gone(t, SS('7d') - 0.05, 0.45), () => {
+    const v = fit([0, 0, 1000, 560], RX, RY, RW, RH, 10);
+    const kc = ap(t, SS('7c'), 0.8);
+    mapPanel(RX, RY, RW, RH, () => {
+      drawMap(GEO.world, v, c => c.g === 'de' ? C.gold : (c.g === 'cn' || c.g === 'gulf') ? mix('#CFE3F0', '#F2A7A7', kc) : '#CFE3F0', { lw: 1, outline: { '276': { w: 2.5, c: C.black } } });
+      const de = mp(v, GEO.wpts.DE), cn = mp(v, GEO.wpts.CN), gu = mp(v, GEO.wpts.GULF);
+      A(kc, () => {
+        curveArrow(de[0] + 10, de[1], (de[0] + cn[0]) / 2, de[1] - 150, cn[0] - 20, cn[1] - 30, C.red, 6, 24, P(t, SS('7c'), SS('7c') + 1.0));
+        curveArrow(de[0], de[1] + 14, de[0] + 40, (de[1] + gu[1]) / 2 + 40, gu[0] - 16, gu[1] - 10, C.red, 6, 24, P(t, SS('7c') + 0.2, SS('7c') + 1.2));
+        txt('中国', cn[0] + 10, cn[1] + 50, { s: 36, w: 900, c: C.navy, al: 'center', stroke: 9 });
+        txt('湾岸の産油国', gu[0] + 30, gu[1] + 64, { s: 34, w: 900, c: C.navy, al: 'center', stroke: 9 });
+        pill(RX + RW / 2, RY + RH - 60, '削減と資金を求める', { s: 36, h: 76, bg: '#FFFFFF', bd: C.red, c: C.red, al: 'center' });
+      });
+      txt('ドイツ', de[0] - 10, de[1] - 40, { s: 32, w: 900, c: C.black, al: 'center', stroke: 8 });
+      A(1 - kc, () => pill(RX + RW / 2, RY + RH - 60, 'すべての排出国に削減を', { s: 34, h: 72, bg: '#FFFFFF', bd: C.goldD, al: 'center' }));
+    });
+  });
+  // 7d・7e：主張の例（オーバーシュートとティッピング・ポイント）
+  A(ap(t, SS('7d')) * gone(t, SS('7f') - 0.05, 0.45), () => {
+    card(RX, RY, RW, RH, { accent: C.gold });
+    pill(RX + 40, RY + 56, '主張の例', { s: 32, h: 64, bg: C.navy, c: '#FFFFFF' });
+    // グラフ
+    const gx = RX + 70, gy = RY + 330, gw = RW - 140, gh = 300;
+    stroke(4, C.gray); ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx, gy + gh); ctx.lineTo(gx + gw, gy + gh); ctx.stroke();
+    txt('気温', gx + 10, gy - 20, { s: 26, w: 700, c: C.sub });
+    txt('時間', gx + gw, gy + gh + 28, { s: 26, w: 700, c: C.sub, al: 'right' });
+    const ly = gy + 120;
+    ctx.save(); stroke(4, C.red); ctx.setLineDash([12, 10]); ctx.beginPath(); ctx.moveTo(gx, ly); ctx.lineTo(gx + gw, ly); ctx.stroke(); ctx.restore();
+    txt('1.5℃', gx + gw - 6, ly - 22, { s: 30, w: 900, c: C.red, al: 'right' });
+    const k = ease(P(t, SS('7d') + 0.3, SS('7e') + 3.5));
+    const f = u => gy + gh - 40 - 250 * Math.exp(-Math.pow((u - 0.5) / 0.24, 2)) - u * 30;
+    const pts = []; for (let i = 0; i <= 100 * k; i++) { const u = i / 100; pts.push([gx + u * gw, f(u)]); }
+    // 超えた部分を塗る
+    ctx.save(); ctx.beginPath(); ctx.rect(gx, gy - 40, gw, ly - gy + 40); ctx.clip();
+    if (pts.length > 1) { ctx.beginPath(); ctx.moveTo(pts[0][0], ly); pts.forEach(p => ctx.lineTo(p[0], p[1])); ctx.lineTo(pts[pts.length - 1][0], ly); ctx.closePath(); ctx.fillStyle = rgba(C.red, 0.18); ctx.fill(); }
+    ctx.restore();
+    if (pts.length > 1) { stroke(7, C.navy); polyline(pts); ctx.stroke(); }
+    // 氷床（ティッピング・ポイントを超えると崩れて戻らない）
+    const brk = ease(P(t, SS('7e') + 1.2, SS('7e') + 2.6));
+    const ix = gx + gw * 0.5, iy = gy + gh + 4;
+    A(P(t, SS('7d') + 0.6, SS('7d') + 1.2), () => {
+      ctx.save(); ctx.translate(ix, iy - 70);
+      ctx.fillStyle = '#E8F6FD'; stroke(3, C.blueD);
+      for (let i = 0; i < 4; i++) { const dx = (i - 1.5) * 52, rot = brk * (i % 2 ? 0.5 : -0.4), dy = brk * 40; ctx.save(); ctx.translate(dx + brk * (i - 1.5) * 14, dy); ctx.rotate(rot); poly([[-26, 0], [-18, -50 + i * 6], [20, -58 + (i % 2) * 10], [26, 0]]); ctx.fill(); ctx.stroke(); ctx.restore(); }
+      ctx.restore();
+      txt('ティッピング・ポイント', ix, gy - 64, { s: 30, w: 900, c: C.navy, al: 'center' });
+      if (brk > 0.6) A((brk - 0.6) / 0.4, () => pill(ix + 270, iy - 60, '戻らない変化', { s: 30, h: 60, bg: '#FFFFFF', bd: C.red, c: C.red, al: 'center' }));
+    });
+    // 主張の文
+    A(ap(t, SS('7e')), () => {
+      txt('『ティッピング・ポイントは、後で戻せばいいを許さない。', RX + 40, RY + 140, { s: 30, w: 900, c: C.navy });
+      A(ap(t, CH('7e', 1)), () => txt('超えてから気温を下げても、戻らない変化がある』', RX + 40, RY + 190, { s: 30, w: 900, c: C.navy }));
+    });
+  });
+  // 7f：弱点
+  A(ap(t, SS('7f') + 0.2), () => {
+    card(RX, RY, RW, RH, { accent: C.red });
+    pill(RX + 40, RY + 56, '弱点', { s: 32, h: 64, bg: C.red, c: '#FFFFFF' });
+    iconCredit(RX + 230, RY + 300, 230);
+    txt('EUの2040年目標で', RX + 400, RY + 260, { s: 38, w: 900 });
+    txt('海外のクレジットを', RX + 400, RY + 320, { s: 38, w: 900 });
+    txt('使えるように', RX + 400, RY + 380, { s: 38, w: 900 });
+    A(ap(t, CH('7f', 2)), () => {
+      stroke(2, C.line); ctx.beginPath(); ctx.moveTo(RX + 60, RY + 470); ctx.lineTo(RX + RW - 60, RY + 470); ctx.stroke();
+      iconCar(RX + 230, RY + 590, 210);
+      txt('自国の自動車産業を', RX + 400, RY + 560, { s: 38, w: 900 });
+      txt('守る姿勢', RX + 400, RY + 620, { s: 38, w: 900 });
+    });
+  });
+}
+
+/* =========================================================
+   シーン8　まとめと出典
+   ========================================================= */
+const SOURCES_L = [
+  'ドイツ連邦環境庁（UBA）　温室効果ガス排出量のデータ',
+  'Fraunhofer ISE「Energy-Charts」　2025年の発電量',
+  'ドイツ連邦統計局（Destatis）　人口／家庭向け電気料金',
+  'ドイツ連邦銀行・欧州委員会　政府債務',
+  'IMF「世界経済見通し」　経済の規模',
+  'ドイツ連邦政府　インフラと気候中立のための特別基金',
+  'World Weather Attribution　2021年の大雨の分析',
+  'ドイツ連邦水文学研究所（BfG）　ライン川の低水位',
+];
+const SOURCES_R = [
+  'Carbon Brief　1850年からの累積排出の分析',
+  'ドイツ連邦気候保護法（KSG）',
+  'ドイツ連邦憲法裁判所　気候保護法の決定（2021年）',
+  '再生可能エネルギー法（EEG）／石炭火力廃止法',
+  'ドイツ連邦放射性廃棄物安全庁（BASE）　脱原発',
+  'EU理事会・欧州議会　2040年の気候目標の合意',
+  'ドイツ連邦環境省　容器のデポジット制度',
+  'ドイツ連邦交通省　ドイチュラントチケット（定額切符）',
+];
+function sc8(t) {
+  const gS = gone(t, TL.sourcesStart + 0.1, 0.5);
+  infoCard({ x: 150, y: 200, w: 780, h: 520, accent: C.blue, label: '強み', ls: 40, labelY: 70, main: ['削減の実績'], ms: 76, mainY: 200,
+    extra: () => { iconBars(400, 520, 200); iconCheck(660, 520, 130, C.green); } }, ap(t, SS('8a') + 0.05) * gS);
+  infoCard({ x: 990, y: 200, w: 780, h: 520, accent: C.red, label: '課題', ls: 40, labelY: 70, main: ['電気代と', '運輸・建物'], ms: 76, mainY: 190,
+    extra: () => { iconPlug(1180, 580, 120); iconCar(1390, 590, 140); iconHouse(1610, 580, 130); } }, ap(t, CHf('8a', 0, 0.45)) * gS);
+  A(ap(t, SS('8b')) * gS, () => { iconFlag(800, 770, 70); txt('今のドイツ', 890, 792, { s: 46, w: 900 }); });
+  // 出典
+  A(ap(t, TL.sourcesStart + 0.2, 0.7), () => {
+    txt('出典', 120, 170, { s: 54, w: 900, c: C.navy });
+    ctx.fillStyle = C.black; ctx.fillRect(122, 210, 60, 6); ctx.fillStyle = C.red; ctx.fillRect(182, 210, 60, 6); ctx.fillStyle = C.gold; ctx.fillRect(242, 210, 60, 6);
+    const draw = (list, x) => list.forEach((s, i) => { const y = 280 + i * 66; ctx.fillStyle = C.blue; ctx.beginPath(); ctx.arc(x, y, 7, 0, 7); ctx.fill(); txt(s, x + 22, y + 1, { s: 28, w: 700, c: C.navy }); });
+    draw(SOURCES_L, 130); draw(SOURCES_R, 1010);
+    stroke(2, C.line); ctx.beginPath(); ctx.moveTo(120, 830); ctx.lineTo(1800, 830); ctx.stroke();
+    txt('地図：Natural Earth（world-atlas）　音声合成：Style-Bert-VITS2（JVNVコーパスのモデル、CC BY-SA 4.0）　BGM：オリジナル', 120, 870, { s: 24, w: 500, c: C.sub });
+    txt('数字の詳しい出典とURLは、動画と一緒に配布する資料を参照してください。', 120, 912, { s: 24, w: 500, c: C.sub });
+  });
+}
+
+/* ---------- 枠（見出し・字幕） ---------- */
+function curSceneIdx(t) { for (let i = TL.scenes.length - 1; i >= 0; i--) if (t >= TL.scenes[i].start) return i; return 0; }
+function header(t) {
+  ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, W, 100);
+  iconFlag(56, 32, 62);
+  txt('ドイツの環境・気候と COPでの立場', 140, 52, { s: 30, w: 900, c: C.navy });
+  const i = curSceneIdx(t), sc = TL.scenes[i];
+  const k = ap(t, sc.start, 0.5);
+  const isSrc = t >= TL.sourcesStart;
+  A(k, () => pill(140 + tw('ドイツの環境・気候と COPでの立場', 30, 900) + 28, 52, isSrc ? '出典' : (sc.title === 'つかみ' ? 'はじめに' : sc.title), { s: 26, h: 48, bg: C.pale, c: C.blueD, pad: 20 }));
+  txt('模擬国連 COP｜議題「1.5℃目標とオーバーシュートへの対応」', 1864, 40, { s: 22, w: 500, c: C.sub, al: 'right' });
+  for (let j = 0; j < 8; j++) { const x = 1864 - (7 - j) * 26, y = 74; ctx.fillStyle = j === i ? C.blue : j < i ? C.pale2 : '#E9EEF2'; ctx.beginPath(); ctx.arc(x, y, j === i ? 8 : 6, 0, 7); ctx.fill(); }
+  ctx.fillStyle = C.line; ctx.fillRect(0, 99, W, 2);
+  ctx.fillStyle = C.black; ctx.fillRect(0, 99, 110, 6); ctx.fillStyle = C.red; ctx.fillRect(110, 99, 110, 6); ctx.fillStyle = C.gold; ctx.fillRect(220, 99, 110, 6);
+}
+function subtitles(t) {
+  let cur = null; for (const s of TL.subs) if (t >= s.s && t < s.e) cur = s;
+  if (!cur) return;
+  const s = 46; let w = tw(cur.text, s, 700);
+  const bw = Math.max(560, w + 120), bh = 96, x0 = 960 - bw / 2, y0 = 930;
+  ctx.save(); ctx.shadowColor = 'rgba(30,90,140,0.12)'; ctx.shadowBlur = 20; ctx.shadowOffsetY = 4;
+  rr(x0, y0, bw, bh, 22); ctx.fillStyle = 'rgba(255,255,255,0.96)'; ctx.fill(); ctx.restore();
+  rr(x0, y0, bw, bh, 22); ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.stroke();
+  txt(cur.text, 960, y0 + bh / 2 + 2, { s, w: 700, c: C.navy, al: 'center' });
+}
+
+const SCENES = [sc1, sc2, sc3, sc4, sc5, sc6, sc7, sc8];
+function drawFrame(t, opt = {}) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
+  const bg = ctx.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#FFFFFF'); bg.addColorStop(1, '#EEF7FD');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  TL.scenes.forEach((sc, i) => {
+    if (t < sc.start - 0.01 || t > sc.end) return;
+    const fin = i === 0 ? P(t, 0, 0.6) : P(t, sc.start, sc.start + 0.45);
+    const fout = i === TL.scenes.length - 1 ? 1 : 1 - P(t, sc.end - 0.4, sc.end);
+    A(Math.min(fin, fout), () => SCENES[i](t));
+  });
+  header(t);
+  if (opt.subs !== false) subtitles(t);
+  const endFade = P(t, TL.dur - 1.0, TL.dur);
+  if (endFade > 0) { ctx.fillStyle = rgba('#FFFFFF', endFade); ctx.fillRect(0, 0, W, H); }
+}
+window.drawFrame = drawFrame;
+window.DURATION = TL.dur;
+window.ready = Promise.all(['500', '700', '800', '900'].map(w => document.fonts.load(`${w} 40px "Noto Sans CJK JP"`))).then(() => { drawFrame(0); return true; });
+</script>
+</body>
+</html>
