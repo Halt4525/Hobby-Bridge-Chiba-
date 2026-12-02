@@ -1,0 +1,10 @@
+{
+  "name": "cop-overshoot-keywords-video",
+  "private": true,
+  "description": "模擬国連COP「1.5℃目標とオーバーシュートへの対応」キーワード解説動画の地図データ生成と書き出し",
+  "dependencies": {
+    "d3-geo": "3.1.1",
+    "topojson-client": "3.1.0",
+    "world-atlas": "2.0.2"
+  }
+}
